@@ -1,5 +1,37 @@
 # Philips Remote
 
+## English
+
+Local Flask remote control for macOS Apple Silicon, Python 3.10+. Start:
+
+~~~sh
+cd ~/philips-remote
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+~~~
+
+Open **http://127.0.0.1:5001** in your browser. Turn on the TV, use the same LAN, and enable network remote control/JointSPACE in the TV settings. Search for the TV or enter its IPv4 address, connect, and request and enter a PIN if needed. Credentials are stored per IP at ~/Library/Application Support/PhilipsRemote/credentials.json with file mode 0600. After restarting, connect to the TV IP again; existing credentials are reused. For a stable address, configure a DHCP reservation in your router.
+
+Philips JointSPACE 1, 5, and 6 are supported over HTTP 1925 and HTTPS 1926 with digest authentication and Philips PIN pairing. The operating system and model come from /system; encrypted model fields are decrypted. Android TV/Google TV is detected from the OS family reported by the TV; these variants cannot be distinguished reliably. Pure Android Remote without JointSPACE and Titan OS-specific protocols are not implemented and produce an error. No Samsung API is included.
+
+Navigation, volume, mute, and channel changes send real /input/key commands. Channel changes affect the TV tuner; firmware may reject or ignore individual keys. An HTTP confirmation only proves that the API accepted the command, not that the visible action occurred. Standby uses the real power key; waking works only when the network API remains reachable in standby. No Wake-on-LAN success is simulated.
+
+Netflix, YouTube, and Prime Video are enabled only when /applications reports a matching installed app intent; launching uses /activities/launch. Subscriptions, installed apps, and firmware permission are prerequisites. App buttons remain disabled for unsupported endpoints.
+
+Discovery uses SSDP, the macOS ARP cache, and a bounded scan of private /24 segments on active interfaces. Enter the IP manually on larger or isolated networks. macOS must allow Terminal/Python access to the local network (System Settings → Privacy & Security → Local Network). Guest Wi-Fi/client isolation and deep standby can prevent connections.
+
+The app binds only to loopback, without a debugger, with host and request-token checks. Self-signed TV certificates are accepted; use it only on your own trusted LAN. No cloud service or external frontend resources are used.
+
+Protocol sources: [Philips pairing](https://github.com/suborb/philips_android_tv), [JointSPACE client and API behavior](https://github.com/danielperna84/ha-philipsjs), [Philips app endpoints](https://github.com/eslavnov/pylips).
+
+Verification: Python syntax and the local HTTP interface should be checked; pairing and key behavior have not been verified on hardware without a connected Philips TV.
+
+---
+
+## Deutsch
+
 Lokale Flask-Fernbedienung für macOS Apple Silicon, Python 3.10+. Start:
 
 ```sh

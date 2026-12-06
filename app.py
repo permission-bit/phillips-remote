@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from requests.auth import HTTPDigestAuth
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, has_request_context, jsonify, render_template, request
 import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -32,6 +32,13 @@ current = None
 pending = None
 
 
+def tr(german, english):
+    """Return API text in the language selected by the browser."""
+    if has_request_context() and request.headers.get('X-Remote-Language', 'en').lower().startswith('de'):
+        return german
+    return english
+
+
 class TVError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -42,9 +49,9 @@ def host_ip(value):
     try:
         address = ipaddress.IPv4Address(value.strip())
     except (ValueError, AttributeError):
-        raise TVError('Bitte eine gültige lokale IPv4-Adresse eingeben.')
+        raise TVError(tr('Bitte eine gültige lokale IPv4-Adresse eingeben.', 'Enter a valid local IPv4 address.'))
     if not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
-        raise TVError('Bitte die private LAN-IP des Fernsehers eingeben.')
+        raise TVError(tr('Bitte die private LAN-IP des Fernsehers eingeben.', 'Enter the TV\'s private LAN IP address.'))
     return str(address)
 
 
@@ -54,7 +61,7 @@ def credentials():
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
-        raise TVError('Lokale Zugangsdaten können nicht gelesen werden. Datei in ~/Library/Application Support/PhilipsRemote prüfen.')
+        raise TVError(tr('Lokale Zugangsdaten können nicht gelesen werden. Datei in ~/Library/Application Support/PhilipsRemote prüfen.', 'Local credentials could not be read. Check the file at ~/Library/Application Support/PhilipsRemote.'))
 
 
 def save(tv):
@@ -75,7 +82,7 @@ class TV:
         self.user, self.password = user, password
         self.system = {}
         self.apps = {}
-        self.apps_note = 'App-Liste noch nicht geladen.'
+        self.apps_note = tr('App-Liste noch nicht geladen.', 'App list not loaded yet.')
 
     def call(self, path, body=None, auth=True, timeout=4):
         scheme, port = ('https', 1926) if self.secure else ('http', 1925)
@@ -88,11 +95,11 @@ class TV:
                     auth=HTTPDigestAuth(self.user, self.password) if auth and self.user else None,
                     verify=False, timeout=(min(timeout, 2), timeout), allow_redirects=False)
             if response.status_code == 401:
-                raise TVError('Pairing erforderlich oder Zugangsdaten ungültig. Bitte neu koppeln.', 401)
+                raise TVError(tr('Pairing erforderlich oder Zugangsdaten ungültig. Bitte neu koppeln.', 'Pairing is required or the credentials are invalid. Please pair again.'), 401)
             if response.status_code in (403, 404, 405, 501):
-                raise TVError(f'Diese Funktion ({path}) wird von diesem TV nicht freigegeben oder unterstützt.', 422)
+                raise TVError(tr(f'Diese Funktion ({path}) wird von diesem TV nicht freigegeben oder unterstützt.', f'This function ({path}) is not allowed or supported by this TV.'), 422)
             if not 200 <= response.status_code < 300:
-                raise TVError(f'Der Fernseher meldet HTTP {response.status_code} für {path}.', 502)
+                raise TVError(tr(f'Der Fernseher meldet HTTP {response.status_code} für {path}.', f'The TV returned HTTP {response.status_code} for {path}.'), 502)
             if not response.content.strip():
                 return {}
             try:
@@ -100,14 +107,14 @@ class TV:
             except ValueError:
                 if response.text.strip().lower() in ('ok', 'ok.', '<html><head><title>ok</title></head><body>ok</body></html>'):
                     return {}
-                raise TVError('Der Fernseher hat eine unlesbare API-Antwort gesendet.', 502)
+                raise TVError(tr('Der Fernseher hat eine unlesbare API-Antwort gesendet.', 'The TV returned an unreadable API response.'), 502)
             if isinstance(data, dict) and (data.get('error_id') not in (None, 'SUCCESS', 0) or data.get('error')):
-                raise TVError('Der Fernseher hat die Anfrage abgelehnt. PIN, Berechtigung und TV-Einstellungen prüfen.', 422)
+                raise TVError(tr('Der Fernseher hat die Anfrage abgelehnt. PIN, Berechtigung und TV-Einstellungen prüfen.', 'The TV rejected the request. Check the PIN, permissions, and TV settings.'), 422)
             return data
         except requests.Timeout:
-            raise TVError('Zeitüberschreitung: TV einschalten und WLAN-Verbindung prüfen.', 504)
+            raise TVError(tr('Zeitüberschreitung: TV einschalten und WLAN-Verbindung prüfen.', 'Request timed out. Turn on the TV and check the Wi-Fi connection.'), 504)
         except requests.RequestException:
-            raise TVError('TV nicht erreichbar. IP, gemeinsames WLAN und Netzwerk-Standby prüfen.', 503)
+            raise TVError(tr('TV nicht erreichbar. IP, gemeinsames WLAN und Netzwerk-Standby prüfen.', 'TV is unreachable. Check the IP, shared Wi-Fi, and network standby.'), 503)
 
     def info(self):
         s = self.system
@@ -125,8 +132,8 @@ class TV:
                     pass
             return value
         os_type = s.get('os_type') or s.get('featuring', {}).get('systemfeatures', {}).get('os_type', '')
-        platform = 'Android TV / Google TV' if str(os_type).startswith('MSAF') or 'android' in str(os_type).lower() else (os_type or 'Betriebssystem nicht gemeldet')
-        return {'ip': self.host, 'model': field('model') or field('name') or 'Philips TV (Modell nicht gemeldet)',
+        platform = 'Android TV / Google TV' if str(os_type).startswith('MSAF') or 'android' in str(os_type).lower() else (os_type or tr('Betriebssystem nicht gemeldet', 'Operating system not reported'))
+        return {'ip': self.host, 'model': field('model') or field('name') or tr('Philips TV (Modell nicht gemeldet)', 'Philips TV (model not reported)'),
                 'platform': platform, 'api': f'JointSPACE {self.version} · {"HTTPS" if self.secure else "HTTP"}',
                 'apps': list(self.apps), 'apps_note': self.apps_note}
 
@@ -139,7 +146,7 @@ class TV:
                 for name, needles in {'Netflix': ['netflix'], 'YouTube': ['youtube'], 'Prime Video': ['amazonvideo', 'prime video', 'amazon.amazonvideo']}.items():
                     if any(term in text for term in needles) and isinstance(item.get('intent'), dict):
                         self.apps[name] = item['intent']
-            self.apps_note = 'Nur vom TV gemeldete Apps sind verfügbar.'
+            self.apps_note = tr('Nur vom TV gemeldete Apps sind verfügbar.', 'Only apps reported by the TV are available.')
         except TVError as exc:
             if exc.status not in (422,):
                 raise
@@ -170,7 +177,7 @@ def detect(host):
         except TVError as exc:
             if exc.status == 401:
                 return tv
-    raise TVError('Keine erreichbare Philips-JointSPACE-API gefunden (Ports 1925/1926). TV einschalten und Fernsteuerung im TV aktivieren. Android-/Google-TV-Modelle ohne JointSPACE benötigen ein anderes Protokoll und werden hier nicht gesteuert.', 503)
+    raise TVError(tr('Keine erreichbare Philips-JointSPACE-API gefunden (Ports 1925/1926). TV einschalten und Fernsteuerung im TV aktivieren. Android-/Google-TV-Modelle ohne JointSPACE benötigen ein anderes Protokoll und werden hier nicht gesteuert.', 'No reachable Philips JointSPACE API found (ports 1925/1926). Turn on the TV and enable remote control in the TV settings. Android/Google TV models without JointSPACE require a different protocol and cannot be controlled here.'), 503)
 
 
 def open_port(host):
@@ -229,9 +236,9 @@ def discover():
 @app.before_request
 def local_only():
     if request.host not in ('127.0.0.1:5001', 'localhost:5001'):
-        raise TVError('Zugriff nur über localhost:5001 möglich.', 403)
+        raise TVError(tr('Zugriff nur über localhost:5001 möglich.', 'Access is only available through localhost:5001.'), 403)
     if request.method == 'POST' and not secrets.compare_digest(request.headers.get('X-Remote-Token', ''), TOKEN):
-        raise TVError('Seite bitte neu laden.', 403)
+        raise TVError(tr('Seite bitte neu laden.', 'Please reload the page.'), 403)
 
 
 @app.errorhandler(TVError)
@@ -241,7 +248,7 @@ def tv_error(exc):
 
 @app.errorhandler(OSError)
 def storage_error(exc):
-    return jsonify(error='Lokale Datei oder Netzwerkressource nicht zugänglich. Dateirechte prüfen.'), 500
+    return jsonify(error=tr('Lokale Datei oder Netzwerkressource nicht zugänglich. Dateirechte prüfen.', 'A local file or network resource is inaccessible. Check file permissions.')), 500
 
 
 @app.get('/')
@@ -280,14 +287,14 @@ def pair_start():
     global pending
     with lock:
         if not current:
-            raise TVError('Zuerst die IP verbinden.')
+            raise TVError(tr('Zuerst die IP verbinden.', 'Connect an IP address first.'))
         device = {'device_name': 'Mac Philips Remote', 'device_os': 'macOS', 'app_name': 'Philips Remote',
                   'app_id': 'local.philips.remote', 'type': 'native', 'id': secrets.token_hex(8)}
         data = current.call('pair/request', {'access': {'scope': ['read', 'write', 'control']}, 'device': device}, auth=False)
         if not data.get('auth_key') or 'timestamp' not in data:
-            raise TVError('TV hat keine gültige Pairing-Anfrage bestätigt.', 502)
+            raise TVError(tr('TV hat keine gültige Pairing-Anfrage bestätigt.', 'The TV did not confirm a valid pairing request.'), 502)
         pending = {'device': device, 'data': data, 'expires': time.monotonic() + int(data.get('timeout', 60)), 'tv': current}
-        return jsonify(message='PIN auf dem TV ablesen und unten eingeben.')
+        return jsonify(message=tr('PIN auf dem TV ablesen und unten eingeben.', 'Read the PIN on the TV and enter it below.'))
 
 
 @app.post('/api/pair/finish')
@@ -296,10 +303,10 @@ def pair_finish():
     with lock:
         if not pending or time.monotonic() > pending['expires']:
             pending = None
-            raise TVError('Pairing abgelaufen. Bitte erneut starten.')
+            raise TVError(tr('Pairing abgelaufen. Bitte erneut starten.', 'Pairing expired. Please start again.'))
         pin = str(request.json.get('pin', '')).strip()
         if not re.fullmatch(r'\d{4,8}', pin):
-            raise TVError('Bitte die 4–8-stellige TV-PIN eingeben.')
+            raise TVError(tr('Bitte die 4–8-stellige TV-PIN eingeben.', 'Enter the 4–8 digit TV PIN.'))
         tv, data, device = pending['tv'], pending['data'], pending['device']
         signature = base64.b64encode(hmac.new(SHARED, (str(data['timestamp']) + pin).encode(), hashlib.sha1).digest()).decode()
         tv.user, tv.password = device['id'], data['auth_key']
@@ -310,14 +317,14 @@ def pair_finish():
         pending = None
         tv.system = tv.call('system')
         tv.load_apps()
-        return jsonify(message='Pairing erfolgreich. Zugangsdaten lokal gespeichert.', **tv.info())
+        return jsonify(message=tr('Pairing erfolgreich. Zugangsdaten lokal gespeichert.', 'Pairing successful. Credentials saved locally.'), **tv.info())
 
 
 @app.get('/api/status')
 def status():
     with lock:
         if not current:
-            return jsonify(connected=False, message='Noch kein TV verbunden.')
+            return jsonify(connected=False, message=tr('Noch kein TV verbunden.', 'No TV connected yet.'))
         try:
             volume = current.call('audio/volume')
         except TVError as exc:
@@ -338,24 +345,24 @@ def status():
 def key():
     with lock:
         if not current:
-            raise TVError('Zuerst mit einem TV verbinden.')
+            raise TVError(tr('Zuerst mit einem TV verbinden.', 'Connect to a TV first.'))
         key = request.json.get('key')
         if key not in KEYS:
-            raise TVError('Unbekannte Taste.')
+            raise TVError(tr('Unbekannte Taste.', 'Unknown key.'))
         current.call('input/key', {'key': key})
-        return jsonify(message='Taste an TV gesendet.')
+        return jsonify(message=tr('Taste an TV gesendet.', 'Key sent to the TV.'))
 
 
 @app.post('/api/app')
 def launch():
     with lock:
         if not current:
-            raise TVError('Zuerst mit einem TV verbinden.')
+            raise TVError(tr('Zuerst mit einem TV verbinden.', 'Connect to a TV first.'))
         name = request.json.get('name')
         if name not in current.apps:
-            raise TVError('Diese App wird vom TV nicht als startbar gemeldet.', 422)
+            raise TVError(tr('Diese App wird vom TV nicht als startbar gemeldet.', 'This app is not reported as launchable by the TV.'), 422)
         current.call('activities/launch', {'intent': current.apps[name]})
-        return jsonify(message=f'Start von {name} angefordert.')
+        return jsonify(message=tr(f'Start von {name} angefordert.', f'Launch requested for {name}.'))
 
 
 if __name__ == '__main__':

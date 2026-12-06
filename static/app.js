@@ -1,62 +1,27 @@
 const $ = s => document.querySelector(s);
 const token = $('meta[name="remote-token"]').content;
-let ready = false, busy = false;
-let apps = [];
-function message(text, error = false) { $('#message').textContent = text; $('#message').classList.toggle('error', error); }
-function controls() {
-  document.querySelectorAll('[data-key]').forEach(b => b.disabled = !ready || busy);
-  document.querySelectorAll('[data-app]').forEach(b => b.disabled = !ready || busy || !apps.includes(b.dataset.app));
-}
-async function api(path, body) {
-  const response = await fetch('/api/' + path, body === undefined ? {} : {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-Remote-Token': token}, body: JSON.stringify(body)
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Anfrage fehlgeschlagen.');
-  return data;
-}
-function online(value) { ready = value; $('#status').textContent = value ? '● Verbunden' : '● Nicht verbunden'; $('#status').classList.toggle('online', value); controls(); }
-function info(data) {
-  $('#model').textContent = data.model;
-  $('#api').textContent = `${data.ip} · ${data.api} · ${data.platform}`;
-  apps = data.apps || []; $('#apps-note').textContent = data.apps_note;
-  controls();
-}
-async function run(button, task) {
-  if (busy) return;
-  busy = true; button.disabled = true; controls();
-  try { await task(); } catch (e) { message(e.message, true); }
-  finally { busy = false; button.disabled = false; controls(); }
-}
-async function refresh() {
-  try {
-    const d = await api('status'); online(d.connected);
-    if (d.connected) { info(d); $('#volume').textContent = `Lautstärke ${d.volume.current ?? '—'} / ${d.volume.max ?? '—'}${d.volume.muted ? ' · Stumm' : ''}${d.power ? ' · ' + d.power : ''}`; }
-  } catch (e) { online(false); throw e; }
-}
-$('#discover').onclick = e => run(e.currentTarget, async () => {
-  message('Suche im lokalen Netzwerk … das kann etwa 20 Sekunden dauern.');
-  const d = await api('discover', {}); $('#devices').replaceChildren();
-  d.devices.forEach(tv => { const b = document.createElement('button'); b.textContent = `${tv.model} · ${tv.ip}`;
-    b.onclick = () => { $('#ip').value = tv.ip; $('#connect').requestSubmit(); }; $('#devices').append(b); });
-  message(d.devices.length ? `${d.devices.length} TV(s) gefunden. Gerät auswählen.` : 'Keinen TV gefunden. IP manuell eingeben; unter macOS den Zugriff auf das lokale Netzwerk für Terminal/Python erlauben.');
-});
-$('#connect').onsubmit = e => { e.preventDefault(); run($('#connect button'), async () => {
-  online(false); $('#pairing').hidden = true; message('Prüfe TV und Steuerungs-API …');
-  const d = await api('connect', {ip: $('#ip').value}); info(d); $('#pairing').hidden = !d.pairing;
-  if (d.pairing) message('TV erkannt. Bitte PIN anfordern und koppeln.');
-  else { await refresh(); message('Mit dem Fernseher verbunden.'); }
-}); };
+let ready = false, busy = false, apps = [], language = 'en';
+const text = {
+  en: {brand:'YOUR LIVING ROOM · CONNECTED HOME',connection:'01 / CONNECTION',your_tv:'Your TV.',connect_intro:'Turn on your TV and connect it to the same Wi-Fi as your Mac.',discover:'⌕ Find TVs on Wi-Fi',ip_label:'Or enter an IP address',connect:'Connect',pair_title:'Pair with the TV',request_pin:'Request / request PIN again on TV',pin_label:'PIN from TV screen',pair:'Pair',device:'DEVICE',no_tv:'No TV selected',api_detection:'Automatic detection of model and JointSPACE API.',volume_label:'VOLUME',refresh:'Refresh status',power_hint:'Power sends the standby key. Waking the TV works only while its network API remains reachable in standby.',remote:'02 / REMOTE',in_control:'Everything under control.',back:'↶ Back',channels:'CHANNELS',streaming_title:'One click. Your entertainment.',apps_note:'Connect your TV to detect available apps.',ready:'Ready to connect.',footer:'LOCAL WI-FI · PHILIPS JOINTSPACE',disconnected:'● Disconnected',connected:'● Connected',volume:'Volume',muted:'Muted',search:'Searching the local network … this may take about 20 seconds.',found:n=>`${n} TV(s) found. Select a device.`,none:'No TV found. Enter the IP manually; on macOS, allow Terminal/Python access to the local network.',checking:'Checking TV and control API …',detected:'TV detected. Request the PIN and pair it.',connected_msg:'Connected to the TV.',standby:'Standby key sent. The network connection may drop in standby.',power:'Power',up:'Up',left:'Left',right:'Right',down:'Down',volume_up:'Volume up',volume_down:'Volume down',next_channel:'Next channel',prev_channel:'Previous channel'},
+  de: {brand:'DEIN WOHNZIMMER · VERBUNDENES ZUHAUSE',connection:'01 / VERBINDUNG',your_tv:'Dein Fernseher.',connect_intro:'TV einschalten und mit demselben WLAN wie deinen Mac verbinden.',discover:'⌕ Fernseher im WLAN suchen',ip_label:'Oder IP-Adresse eingeben',connect:'Verbinden',pair_title:'Mit dem TV koppeln',request_pin:'PIN am TV anfordern / erneut anfordern',pin_label:'PIN vom TV-Bildschirm',pair:'Koppeln',device:'GERÄT',no_tv:'Kein TV ausgewählt',api_detection:'Automatische Erkennung von Modell und JointSPACE-API.',volume_label:'LAUTSTÄRKE',refresh:'Status aktualisieren',power_hint:'Ein/Aus sendet die Standby-Taste. Aufwecken funktioniert nur, solange die TV-Netzwerk-API im Standby erreichbar bleibt.',remote:'02 / FERNBEDIENUNG',in_control:'Alles im Griff.',back:'↶ Zurück',channels:'SENDER',streaming_title:'Ein Klick. Dein Programm.',apps_note:'Verbinde deinen TV, um verfügbare Apps zu erkennen.',ready:'Bereit zum Verbinden.',footer:'LOKAL IM WLAN · PHILIPS JOINTSPACE',disconnected:'● Nicht verbunden',connected:'● Verbunden',volume:'Lautstärke',muted:'Stumm',search:'Suche im lokalen Netzwerk … das kann etwa 20 Sekunden dauern.',found:n=>`${n} TV(s) gefunden. Gerät auswählen.`,none:'Keinen TV gefunden. IP manuell eingeben; unter macOS den Zugriff auf das lokale Netzwerk für Terminal/Python erlauben.',checking:'Prüfe TV und Steuerungs-API …',detected:'TV erkannt. Bitte PIN anfordern und koppeln.',connected_msg:'Mit dem Fernseher verbunden.',standby:'Standby-Taste gesendet. Netzwerkverbindung kann im Standby abbrechen.',power:'Ein/Aus',up:'Nach oben',left:'Nach links',right:'Nach rechts',down:'Nach unten',volume_up:'Lauter',volume_down:'Leiser',next_channel:'Nächster Sender',prev_channel:'Vorheriger Sender'}
+};
+const t = key => text[language][key];
+function renderLanguage() { document.documentElement.lang = language; document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); }); document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); }); online(ready); if ($('#volume').dataset.loaded === 'true') updateVolume($('#volume').dataset.current, $('#volume').dataset.max, $('#volume').dataset.muted, $('#volume').dataset.power); }
+function message(value, error = false) { $('#message').textContent = value; $('#message').classList.toggle('error', error); }
+function controls() { document.querySelectorAll('[data-key]').forEach(b => b.disabled = !ready || busy); document.querySelectorAll('[data-app]').forEach(b => b.disabled = !ready || busy || !apps.includes(b.dataset.app)); }
+async function api(path, body) { const response = await fetch('/api/' + path, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-Remote-Token':token,'X-Remote-Language':language},body:JSON.stringify(body)}); const data = await response.json(); if (!response.ok) throw new Error(data.error || (language === 'de' ? 'Anfrage fehlgeschlagen.' : 'Request failed.')); return data; }
+function online(value) { ready = value; $('#status').textContent = value ? t('connected') : t('disconnected'); $('#status').classList.toggle('online', value); controls(); }
+function info(data) { $('#model').textContent = data.model; $('#api').textContent = `${data.ip} · ${data.api} · ${data.platform}`; apps = data.apps || []; $('#apps-note').textContent = data.apps_note; controls(); }
+function updateVolume(current, max, muted, power) { const el = $('#volume'); el.textContent = `${t('volume')} ${current ?? '—'} / ${max ?? '—'}${muted ? ' · ' + t('muted') : ''}${power ? ' · ' + power : ''}`; el.dataset.loaded = 'true'; el.dataset.current = current ?? ''; el.dataset.max = max ?? ''; el.dataset.muted = muted ? 'true' : ''; el.dataset.power = power || ''; }
+async function run(button, task) { if (busy) return; busy = true; button.disabled = true; controls(); try { await task(); } catch (e) { message(e.message, true); } finally { busy = false; button.disabled = false; controls(); } }
+async function refresh() { try { const d = await api('status'); online(d.connected); if (d.connected) { info(d); updateVolume(d.volume.current, d.volume.max, d.volume.muted, d.power); } } catch (e) { online(false); throw e; } }
+$('#language').onchange = e => { language = e.target.value; renderLanguage(); };
+$('#discover').onclick = e => run(e.currentTarget, async () => { message(t('search')); const d = await api('discover', {}); $('#devices').replaceChildren(); d.devices.forEach(tv => { const b = document.createElement('button'); b.textContent = `${tv.model} · ${tv.ip}`; b.onclick = () => { $('#ip').value = tv.ip; $('#connect').requestSubmit(); }; $('#devices').append(b); }); message(d.devices.length ? t('found')(d.devices.length) : t('none')); });
+$('#connect').onsubmit = e => { e.preventDefault(); run($('#connect button'), async () => { online(false); $('#pairing').hidden = true; message(t('checking')); const d = await api('connect', {ip:$('#ip').value}); info(d); $('#pairing').hidden = !d.pairing; if (d.pairing) message(t('detected')); else { await refresh(); message(t('connected_msg')); } }); };
 $('#pair-start').onclick = e => run(e.currentTarget, async () => { const d = await api('pair/start', {}); message(d.message); $('#pin').focus(); });
-$('#pin-form').onsubmit = e => { e.preventDefault(); run($('#pin-form button'), async () => {
-  const d = await api('pair/finish', {pin: $('#pin').value}); $('#pin').value = ''; info(d); $('#pairing').hidden = true;
-  await refresh(); message(d.message);
-}); };
+$('#pin-form').onsubmit = e => { e.preventDefault(); run($('#pin-form button'), async () => { const d = await api('pair/finish', {pin:$('#pin').value}); $('#pin').value = ''; info(d); $('#pairing').hidden = true; await refresh(); message(d.message); }); };
 $('#refresh').onclick = e => run(e.currentTarget, refresh);
-document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => run(b, async () => {
-  const d = await api('key', {key: b.dataset.key}); message(b.dataset.key === 'Standby' ? 'Standby-Taste gesendet. Netzwerkverbindung kann im Standby abbrechen.' : d.message);
-  if (['VolumeUp', 'VolumeDown', 'Mute'].includes(b.dataset.key)) await refresh();
-}));
-document.querySelectorAll('[data-app]').forEach(b => b.onclick = () => run(b, async () => message((await api('app', {name: b.dataset.app})).message)));
-controls();
+document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => run(b, async () => { const d = await api('key', {key:b.dataset.key}); message(b.dataset.key === 'Standby' ? t('standby') : d.message); if (['VolumeUp','VolumeDown','Mute'].includes(b.dataset.key)) await refresh(); }));
+document.querySelectorAll('[data-app]').forEach(b => b.onclick = () => run(b, async () => message((await api('app', {name:b.dataset.app})).message)));
+renderLanguage();
 setInterval(() => { if (ready && !busy) run($('#refresh'), refresh); }, 15000);
