@@ -1,59 +1,75 @@
 # Philips Remote
 
-## English
+Lokale Flask-Fernbedienung für den vorhandenen **Philips 55OLED754/12** (SAPHI/Linux, JointSPACE 6, HTTP 1925) unter **192.168.178.24**. Keine Suche nach anderen Geräten.
 
-Local Flask remote control for macOS Apple Silicon, Python 3.10+. Start:
+## Start
 
-~~~sh
-cd ~/philips-remote
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python app.py
-~~~
-
-Open **http://127.0.0.1:5001** in your browser. Turn on the TV, use the same LAN, and enable network remote control/JointSPACE in the TV settings. Search for the TV or enter its IPv4 address, connect, and request and enter a PIN if needed. Credentials are stored per IP at ~/Library/Application Support/PhilipsRemote/credentials.json with file mode 0600. After restarting, connect to the TV IP again; existing credentials are reused. For a stable address, configure a DHCP reservation in your router.
-
-Philips JointSPACE 1, 5, and 6 are supported over HTTP 1925 and HTTPS 1926 with digest authentication and Philips PIN pairing. The operating system and model come from /system; encrypted model fields are decrypted. Android TV/Google TV is detected from the OS family reported by the TV; these variants cannot be distinguished reliably. Pure Android Remote without JointSPACE and Titan OS-specific protocols are not implemented and produce an error. No Samsung API is included.
-
-Navigation, volume, mute, and channel changes send real /input/key commands. Channel changes affect the TV tuner; firmware may reject or ignore individual keys. An HTTP confirmation only proves that the API accepted the command, not that the visible action occurred. Standby uses the real power key; waking works only when the network API remains reachable in standby. No Wake-on-LAN success is simulated.
-
-Netflix, YouTube, and Prime Video are enabled only when /applications reports a matching installed app intent; launching uses /activities/launch. Subscriptions, installed apps, and firmware permission are prerequisites. App buttons remain disabled for unsupported endpoints.
-
-Discovery uses SSDP, the macOS ARP cache, and a bounded scan of private /24 segments on active interfaces. Enter the IP manually on larger or isolated networks. macOS must allow Terminal/Python access to the local network (System Settings → Privacy & Security → Local Network). Guest Wi-Fi/client isolation and deep standby can prevent connections.
-
-The app binds only to loopback, without a debugger, with host and request-token checks. Self-signed TV certificates are accepted; use it only on your own trusted LAN. No cloud service or external frontend resources are used.
-
-Protocol sources: [Philips pairing](https://github.com/suborb/philips_android_tv), [JointSPACE client and API behavior](https://github.com/danielperna84/ha-philipsjs), [Philips app endpoints](https://github.com/eslavnov/pylips).
-
-Verification: Python syntax and the local HTTP interface should be checked; pairing and key behavior have not been verified on hardware without a connected Philips TV.
-
----
-
-## Deutsch
-
-Lokale Flask-Fernbedienung für macOS Apple Silicon, Python 3.10+. Start:
+Python 3.10+:
 
 ```sh
-cd ~/philips-remote
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-Im Browser **http://127.0.0.1:5001** öffnen. TV einschalten, dasselbe LAN verwenden und in den TV-Einstellungen Netzwerk-Fernsteuerung/JointSPACE aktivieren. Suchen oder IPv4 eingeben, verbinden und bei Bedarf PIN anfordern und eingeben. Zugangsdaten werden pro IP unter `~/Library/Application Support/PhilipsRemote/credentials.json` mit Dateimodus 0600 gespeichert. Nach einem Neustart erneut die TV-IP verbinden; bestehende Zugangsdaten werden verwendet. Für eine stabile Adresse DHCP-Reservierung im Router einrichten.
+**http://127.0.0.1:5001** öffnen und „Verbinden“ wählen. TV einschalten und dasselbe LAN verwenden. Nach Codeänderungen den laufenden Python-Prozess neu starten und die Browserseite neu laden. Die Oberfläche unterstützt Deutsch und Englisch und merkt sich die Sprache im Browser.
 
-Implementiert sind Philips JointSPACE 1, 5 und 6 auf HTTP 1925 sowie HTTPS 1926 mit Digest-Authentifizierung und Philips-PIN-Pairing. Betriebssystem und Modell kommen aus `/system`, verschlüsselte Modellfelder werden entschlüsselt. Android TV/Google TV wird anhand der vom TV gemeldeten OS-Familie erkannt; diese beiden Varianten lassen sich damit nicht zuverlässig unterscheiden. Reines Android Remote ohne JointSPACE und Titan-OS-Sonderprotokolle sind nicht implementiert; es erscheint eine Fehlermeldung. Keine Samsung-API.
+Bei geänderter TV-Adresse `TARGET_HOST` in `app.py` sowie die Geräteanzeige in `templates/index.html` anpassen. Eine DHCP-Reservierung im Router hält die Adresse stabil. macOS muss Terminal/Python lokalen Netzwerkzugriff erlauben. Gast-WLAN, Client-Isolation und tiefer Standby können die Verbindung verhindern.
 
-Navigation, Lautstärke, Mute und Senderwechsel senden echte `/input/key`-Befehle. Senderwechsel wirkt im TV-Tuner; Firmware kann einzelne Tasten ablehnen oder ignorieren. Eine HTTP-Bestätigung belegt die Annahme durch die API, nicht die sichtbare Wirkung. Standby verwendet die echte Ein/Aus-Taste; Aufwecken klappt nur bei im Standby erreichbarer Netzwerk-API. Es wird kein Wake-on-LAN-Erfolg vorgetäuscht.
+## Bedienung
 
-Netflix, YouTube und Prime Video werden nur aktiviert, wenn `/applications` einen passenden installierten App-Intent liefert; der Start erfolgt über `/activities/launch`. Abonnements, installierte Apps und die Freigabe durch die Firmware sind Voraussetzung. Bei nicht unterstützten Endpunkten bleiben App-Tasten deaktiviert.
+- Steuerkreuz, Home, Zurück, Quellen-/HDMI-Menü, Wiedergabe und Lautstärke 0–60.
+- Weitere Tasten im aufklappbaren Bereich: Untertitel, Optionen, Info, Teletext, Senderwechsel, Ziffern und Farbtasten. Ihre Wirkung hängt vom aktiven TV-Menü bzw. der App ab.
+- Pfeiltasten, Enter, Escape und Leertaste steuern Navigation und Wiedergabe, solange kein Eingabe-/Bedienelement fokussiert ist. Schnelle Klicks werden der Reihe nach gesendet. Statusabfragen sperren die Tasten nicht.
+- Ambilight: **Aus**, **Bild folgen**, **Farbe**. Farbe über Farbauswahl und Helligkeit vorbereiten, dann anwenden. Die Lichtvorschau zeigt den zurückgelesenen Zustand; Entwürfe ändern den TV nicht.
+- **Netflix-Suche am Mac:** Suchbegriff, Titel oder Genre eingeben. Ergebnisse öffnen sich in einem neuen Netflix-Tab am Mac; dort ist eine eigene Netflix-Anmeldung nötig. Die Suche sendet keine TV-Befehle und wechselt die laufende TV-App nicht. Es gibt keine Suche als Einblendung über dem TV-Film und keine eingebetteten Netflix-Ergebnisse.
+- Standby sendet die echte TV-Taste; Aufwecken klappt nur, solange die Netzwerk-API erreichbar bleibt.
 
-Erkennung nutzt SSDP, den macOS-ARP-Cache und einen begrenzten Scan der privaten /24-Segmente aktiver Interfaces. Bei größeren/isolierten Netzen die IP manuell eingeben. macOS muss Terminal/Python den Zugriff auf das lokale Netzwerk erlauben (Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk). Gast-WLAN/Client-Isolation und tiefer Standby können Verbindungen verhindern.
+Dieser TV liefert keine startbaren App-Intents und keine Eingangs-/Senderlisten über die bisher geprüften Schnittstellen. App-Starttasten erscheinen nur bei tatsächlich gemeldeten startbaren Apps. HDMI über „Quellen / HDMI“, Pfeile und OK auswählen.
 
-Die App bindet nur an Loopback, ohne Debugger, mit Host- und Request-Token-Prüfung. Selbstsignierte TV-Zertifikate werden akzeptiert; daher nur im eigenen vertrauenswürdigen LAN benutzen. Keine Cloud und keine externen Frontend-Ressourcen.
+## Ambilight-Korrektur
 
-Protokollquellen: [Philips-Pairing](https://github.com/suborb/philips_android_tv), [JointSPACE-Client und API-Verhalten](https://github.com/danielperna84/ha-philipsjs), [Philips-App-Endpunkte](https://github.com/eslavnov/pylips).
+Auf diesem SAPHI-Gerät kann `/ambilight/power` „Off“ melden, während ein manueller/Lounge-Effekt weiterläuft. Beim Ausschalten wird zuerst der Override mit `/ambilight/mode` (`internal`) beendet und anschließend der reale Menüeintrag `ambilight_off` gewählt. Menü-IDs werden anhand ihres `context` aus `/menuitems/settings/structure` ermittelt; sie sind nicht fest einprogrammiert.
 
-Verifikation: Python-Syntax und lokale HTTP-Oberfläche prüfen; ohne angeschlossenen Philips-TV sind Pairing und Tastenwirkung nicht auf Hardware verifiziert.
+Feste Farben benötigen den Menümodus `ambilight_follow_app` und eine vollständige LED-Struktur in `/ambilight/cached`. Die alte RGB-Kurzform wurde vom Gerät angenommen, aber ignoriert. Ein nachgeschicktes `power=On` konnte einen Lounge-Effekt aktivieren. Der Farbmodus wird jetzt anhand von Menü und tatsächlichen RGB-Rücklesewerten erkannt, da auch der Modus-Endpunkt weiter `internal` melden kann.
+
+Schreibbefehle melden erst Erfolg, wenn das Menü bzw. die vollständigen Farbwerte passen. Beim Ausschalten werden zusätzlich die verarbeiteten LED-Werte auf null geprüft; kurze Übergangszeiten werden abgewartet. Fehlende Bestätigung ergibt eine Fehlermeldung. Ein Fehler im optionalen Lichtstatus legt die Fernbedienung nicht still.
+
+## Prüfung
+
+Am **8. Dezember 2026** auf genau diesem Philips geprüft: feste Farbe `#ff9933` bei 20 % (`51/31/10` je LED), Wechsel zur Bildfolge und Ausschalten über die endgültigen HTTP-Routen. Alle drei bestätigt; beim Ausschalten zusätzlich LED-Ausgabe null. Abschließend blieb Ambilight aus. Keine Netflix-/Wiedergabetasten wurden bei diesen Hardwaretests gesendet. Die Wirkung weiterer TV-Tasten hängt weiterhin von App/Firmware ab.
+
+```sh
+.venv/bin/python -m py_compile app.py
+node --check static/app.js
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Elf Python-Tests prüfen unter anderem SAPHI-Fehler, ignorierte Schreibbefehle, Gerätebeschränkung und Teilfehler. Optionale Browserprüfung mit separat installiertem Playwright (keine Laufzeitabhängigkeit):
+
+```sh
+npm install --prefix /tmp/philips-ui-check playwright
+/tmp/philips-ui-check/node_modules/.bin/playwright install chromium
+NODE_PATH=/tmp/philips-ui-check/node_modules node tests/ui_smoke.cjs
+```
+
+Bei vorhandenem Chromium lässt sich dessen ausführbarer Pfad über `PHILIPS_TEST_BROWSER` angeben. Der Browsertest simuliert TV und Netflix, prüft schnelle Klickfolgen, veraltete Statusantworten, Reglerbearbeitung, Sprache/Stummschaltung, Suchlinks, Wiederverbindung und Layouts mit 360/390/768/1280 Pixeln. Screenshots werden unter `/private/tmp/philips-ui-390.png` und `/private/tmp/philips-ui-1280.png` abgelegt.
+
+## Lokaler Betrieb
+
+Nur Loopback, kein Debugger, Host- und Request-Token-Prüfung. Keine Cloud-Steuerung und keine externen Frontend-Ressourcen; Netflix wird ausschließlich durch bewussten Klick im Browser geöffnet. Selbstsignierte TV-Zertifikate werden akzeptiert. Zugangsdaten liegen pro IP unter `~/Library/Application Support/PhilipsRemote/credentials.json`, Modus 0600. Vorhandenes PIN-Pairing für andere JointSPACE-Varianten bleibt im Code; diese Installation ist auf die oben genannte TV-Adresse beschränkt.
+
+Protokollquellen: [JointSPACE-Modus](https://jointspace.sourceforge.net/projectdata/documentation/jasonApi/1/doc/API-Method-ambilight-mode-POST.html), [LED-Farbstruktur](https://jointspace.sourceforge.net/projectdata/documentation/jasonApi/1/doc/API-Method-ambilight-cached-POST.html), [Menüeinstellungen und Status-Eigenheiten](https://github.com/mp-consulting/homebridge-philips-ambilight-tv/blob/main/docs/philips-tv-api.md), [JointSPACE-Client](https://github.com/danielperna84/ha-philipsjs), [Philips-Pairing](https://github.com/suborb/philips_android_tv).
+
+## English
+
+Local remote for the existing Philips 55OLED754/12 at 192.168.178.24 only. Start with `python app.py`, open http://127.0.0.1:5001 and connect. Restart the process and reload the page after code changes. Choose EN in the header.
+
+Controls include navigation, media keys, volume, extra keys and Ambilight off/picture-following/fixed color. Prepare color and brightness, then apply. Commands are serialized; background polling does not block navigation or overwrite newer changes. Optional lighting failures leave the main controls usable.
+
+On this SAPHI TV, the old power endpoint and RGB shorthand are unreliable. Lighting now uses dynamically discovered menu nodes, exits manual/lounge control before switching off, and writes every LED for fixed colors. Success requires matching readback; switching off also checks for zero LED output. All three final light actions were verified on the device on December 8, 2026, leaving Ambilight off.
+
+Netflix search opens results in a separate Mac browser tab, requiring Netflix sign-in on the Mac. It sends no TV commands and does not interrupt the TV app. It is not an overlay on the TV. App launching and source/channel lists are unavailable on this TV’s tested endpoints; choose HDMI through the source menu and directional pad.
+
+Python and optional Playwright regression commands are above. Browser tests use simulated services and cover command ordering, stale polling, slider editing, language/mute, Mac-only search, reconnect and four screen widths. Loopback-only service, host/token checks, local credentials with mode 0600; no cloud control or external frontend assets.

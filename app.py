@@ -8,11 +8,8 @@ import os
 from pathlib import Path
 import re
 import secrets
-import socket
-import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from requests.auth import HTTPDigestAuth
@@ -23,10 +20,15 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 8192
 TOKEN = secrets.token_urlsafe(32)
+TARGET_HOST = '192.168.178.24'
 STORE = Path.home() / 'Library/Application Support/PhilipsRemote/credentials.json'
 SHARED = base64.b64decode('ZmVay1EQVFOaZhwQ4Kv81ypLAZNczV9sG4KkseXWn1NEk6cXmPKO/MCa9sryslvLCFMnNe4Z4CPXzToowvhHvA==')
 KEYS = {'VolumeUp', 'VolumeDown', 'Mute', 'ChannelStepUp', 'ChannelStepDown',
         'CursorUp', 'CursorDown', 'CursorLeft', 'CursorRight', 'Confirm', 'Back', 'Home', 'Standby'}
+KEYS.update({'Source', 'Options', 'Info', 'Subtitle', 'Teletext', 'WatchTV',
+             'PlayPause', 'Stop', 'Rewind', 'FastForward',
+             'RedColour', 'GreenColour', 'YellowColour', 'BlueColour'})
+KEYS.update(f'Digit{i}' for i in range(10))
 lock = threading.RLock()
 current = None
 pending = None
@@ -82,6 +84,9 @@ class TV:
         self.user, self.password = user, password
         self.system = {}
         self.apps = {}
+        self.features = {}
+        self.menu_nodes = {}
+        self.light_layout = {}
         self.apps_note = tr('App-Liste noch nicht geladen.', 'App list not loaded yet.')
 
     def call(self, path, body=None, auth=True, timeout=4):
@@ -137,6 +142,85 @@ class TV:
                 'platform': platform, 'api': f'JointSPACE {self.version} · {"HTTPS" if self.secure else "HTTP"}',
                 'apps': list(self.apps), 'apps_note': self.apps_note}
 
+    def load_features(self):
+        self.features = {}
+        for name, path in {'ambilight_power': 'ambilight/power',
+                           'ambilight_mode': 'ambilight/mode',
+                           'ambilight_color': 'ambilight/cached'}.items():
+            try:
+                data = self.call(path)
+                self.features[name] = isinstance(data, dict) and bool(data)
+                if name == 'ambilight_color' and self.features[name]:
+                    self.light_layout = data
+            except TVError as exc:
+                if exc.status != 422:
+                    raise
+                self.features[name] = False
+        self.menu_nodes = {}
+        try:
+            def visit(value):
+                if isinstance(value, dict):
+                    if value.get('context') and isinstance(value.get('node_id'), int):
+                        self.menu_nodes[value['context']] = value['node_id']
+                    for child in value.values():
+                        visit(child)
+                elif isinstance(value, list):
+                    for child in value:
+                        visit(child)
+            visit(self.call('menuitems/settings/structure'))
+        except TVError as exc:
+            if exc.status != 422:
+                raise
+        self.features['ambilight_menu'] = all(name in self.menu_nodes for name in (
+            'ambilight_style', 'ambilight_off', 'ambilight_follow_video'))
+        self.features['ambilight_color'] = bool(self.features.get('ambilight_color') and
+                                                'ambilight_follow_app' in self.menu_nodes)
+
+    def color_frame(self, rgb):
+        # SAPHI accepts the legacy RGB shorthand but ignores it. Address every LED.
+        return {layer: {side: {index: dict(rgb) for index in pixels}
+                        for side, pixels in sides.items()}
+                for layer, sides in self.light_layout.items()}
+
+    @staticmethod
+    def light_pixels(frame):
+        return [pixel for layer in frame.values() if isinstance(layer, dict)
+                for side in layer.values() if isinstance(side, dict)
+                for pixel in side.values() if isinstance(pixel, dict)]
+
+    def light_style(self, context):
+        self.call('menuitems/settings/update', {'values': [{'value': {
+            'Nodeid': self.menu_nodes['ambilight_style'],
+            'data': {'activenode_id': self.menu_nodes[context]}}}]})
+
+    def light_status(self):
+        mode = self.call('ambilight/mode').get('current')
+        active = None
+        if self.features.get('ambilight_menu'):
+            data = self.call('menuitems/settings/current', {'nodes': [
+                {'nodeid': self.menu_nodes['ambilight_style']}]})
+            for entry in data.get('values', []):
+                value = entry.get('value', {})
+                if value.get('Nodeid') == self.menu_nodes['ambilight_style']:
+                    active = value.get('data', {}).get('activenode_id')
+        # SAPHI can report power=Off while a manual/lounge override still emits light.
+        if mode in ('manual', 'lounge') or (active is not None and active == self.menu_nodes.get('ambilight_follow_app')):
+            state = 'color'
+        elif mode == 'internal' and active == self.menu_nodes.get('ambilight_off') and active is not None:
+            state = 'off'
+        elif mode == 'internal' and active == self.menu_nodes.get('ambilight_follow_video') and active is not None:
+            state = 'follow'
+        else:
+            state = 'unknown'
+        result = {'state': state, 'mode': mode}
+        if state == 'color':
+            pixels = self.light_pixels(self.call('ambilight/cached'))
+            if pixels and all(pixel == pixels[0] for pixel in pixels) and all(
+                    type(pixels[0].get(k)) is int and 0 <= pixels[0][k] <= 255 for k in 'rgb'):
+                result['rgb'] = {k: pixels[0][k] for k in 'rgb'}
+                result['color'] = '#' + ''.join(f'{pixels[0][k]:02x}' for k in 'rgb')
+        return result
+
     def load_apps(self):
         self.apps = {}
         try:
@@ -180,59 +264,6 @@ def detect(host):
     raise TVError(tr('Keine erreichbare Philips-JointSPACE-API gefunden (Ports 1925/1926). TV einschalten und Fernsteuerung im TV aktivieren. Android-/Google-TV-Modelle ohne JointSPACE benötigen ein anderes Protokoll und werden hier nicht gesteuert.', 'No reachable Philips JointSPACE API found (ports 1925/1926). Turn on the TV and enable remote control in the TV settings. Android/Google TV models without JointSPACE require a different protocol and cannot be controlled here.'), 503)
 
 
-def open_port(host):
-    for port in (1925, 1926):
-        try:
-            with socket.create_connection((host, port), timeout=.22):
-                return host
-        except OSError:
-            pass
-    return None
-
-
-def discover():
-    candidates = set()
-    # SSDP replies identify live LAN devices without trusting their advertised URLs.
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
-        sock.settimeout(.3)
-        try:
-            sock.sendto(b'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n', ('239.255.255.250', 1900))
-            end = time.monotonic() + 2.5
-            while time.monotonic() < end:
-                try:
-                    _, sender = sock.recvfrom(65535)
-                    candidates.add(host_ip(sender[0]))
-                except socket.timeout:
-                    continue
-                except TVError:
-                    pass
-        except OSError:
-            pass
-    # macOS ARP plus a bounded scan of each active private /24 segment.
-    for command in (['/sbin/ifconfig'], ['/usr/sbin/arp', '-an']):
-        try:
-            output = subprocess.run(command, capture_output=True, text=True, timeout=3).stdout
-            if command[0].endswith('ifconfig'):
-                for address in re.findall(r'\binet (\d+\.\d+\.\d+\.\d+)', output):
-                    try:
-                        address = host_ip(address)
-                        candidates.update(str(a) for a in ipaddress.ip_network(address + '/24', strict=False).hosts())
-                    except TVError:
-                        pass
-            else:
-                candidates.update(re.findall(r'\((\d+\.\d+\.\d+\.\d+)\)', output))
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    with ThreadPoolExecutor(max_workers=48) as pool:
-        reachable = [ip for ip in pool.map(open_port, sorted(candidates)) if ip]
-        def probe(ip):
-            try:
-                return detect(ip).info()
-            except TVError:
-                return None
-        return [info for info in pool.map(probe, reachable) if info]
-
-
 @app.before_request
 def local_only():
     if request.host not in ('127.0.0.1:5001', 'localhost:5001'):
@@ -258,21 +289,24 @@ def index():
 
 @app.post('/api/discover')
 def search():
-    return jsonify(devices=discover())
+    return jsonify(devices=[detect(TARGET_HOST).info()])
 
 
 @app.post('/api/connect')
 def connect():
     global current, pending
     with lock:
-        current = None
+        host = host_ip(request.json.get('ip', TARGET_HOST))
+        if host != TARGET_HOST:
+            raise TVError(tr('Diese Fernbedienung ist auf deinen Philips 55OLED754/12 beschränkt.', 'This remote is restricted to your Philips 55OLED754/12.'))
+        tv = detect(host)
         pending = None
-        tv = detect(host_ip(request.json.get('ip', '')))
         current = tv
         try:
             tv.system = tv.call('system')
             tv.call('audio/volume')
             tv.load_apps()
+            tv.load_features()
             save(tv)
         except TVError as exc:
             if exc.status == 401:
@@ -317,6 +351,7 @@ def pair_finish():
         pending = None
         tv.system = tv.call('system')
         tv.load_apps()
+        tv.load_features()
         return jsonify(message=tr('Pairing erfolgreich. Zugangsdaten lokal gespeichert.', 'Pairing successful. Credentials saved locally.'), **tv.info())
 
 
@@ -332,13 +367,78 @@ def status():
                 raise
             current.call('system')
             volume = {}
-        power = None
-        try:
-            power = current.call('powerstate').get('powerstate')
-        except TVError as exc:
-            if exc.status != 422:
-                raise
-        return jsonify(connected=True, volume=volume, power=power, **current.info())
+        warnings = []
+        ambilight = {'state': 'unknown'}
+        if current.features.get('ambilight_mode'):
+            try:
+                ambilight = current.light_status()
+            except TVError as exc:
+                warnings.append(str(exc))
+        return jsonify(connected=True, volume=volume, power=None, warnings=warnings,
+                       features=current.features, ambilight=ambilight, **current.info())
+
+
+def connected_tv():
+    if not current:
+        raise TVError(tr('Zuerst mit dem TV verbinden.', 'Connect to the TV first.'))
+    return current
+
+
+@app.post('/api/volume')
+def set_volume():
+    with lock:
+        tv = connected_tv()
+        value = request.json.get('current')
+        volume = tv.call('audio/volume')
+        if type(value) is not int or not volume.get('min', 0) <= value <= volume.get('max', 0):
+            raise TVError(tr('Lautstärke außerhalb des vom TV gemeldeten Bereichs.', 'Volume outside the range reported by the TV.'))
+        tv.call('audio/volume', {'current': value})
+        return jsonify(message=tr('Lautstärke an TV gesendet.', 'Volume sent to the TV.'))
+
+
+@app.post('/api/ambilight')
+def set_ambilight():
+    with lock:
+        tv = connected_tv()
+        action = request.json.get('action')
+        required = {'power': ['ambilight_menu', 'ambilight_mode'],
+                    'follow': ['ambilight_menu', 'ambilight_mode'],
+                    'color': ['ambilight_menu', 'ambilight_color', 'ambilight_mode']}
+        if action not in required or not all(tv.features.get(f) for f in required[action]):
+            raise TVError(tr('Diese Ambilight-Funktion ist nicht verfügbar.', 'This Ambilight function is unavailable.'), 422)
+        if action == 'power':
+            value = request.json.get('power')
+            if value not in ('On', 'Off'):
+                raise TVError(tr('Ungültiger Schaltzustand.', 'Invalid power state.'))
+            action = 'off' if value == 'Off' else 'follow'
+        if action == 'color':
+            color = request.json.get('color', '')
+            brightness = request.json.get('brightness', 100)
+            if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color) or type(brightness) is not int or not 0 <= brightness <= 100:
+                raise TVError(tr('Ungültige Farbe oder Helligkeit.', 'Invalid color or brightness.'))
+            rgb = {k: round(int(color[i:i+2], 16) * brightness / 100) for k, i in zip('rgb', (1, 3, 5))}
+            # Never send power=On after a custom color: SAPHI starts lounge effects.
+            tv.light_style('ambilight_follow_app')
+            tv.call('ambilight/mode', {'current': 'manual'})
+            tv.call('ambilight/cached', tv.color_frame(rgb))
+        else:
+            # Exit the manual/lounge override before selecting the real menu setting.
+            tv.call('ambilight/mode', {'current': 'internal'})
+            tv.light_style('ambilight_off' if action == 'off' else 'ambilight_follow_video')
+        expected = 'color' if action == 'color' else action
+        for attempt in range(5):
+            light = tv.light_status()
+            verified = light['state'] == expected
+            if verified and action == 'color':
+                verified = light.get('rgb') == rgb
+            if verified and action == 'off':
+                pixels = tv.light_pixels(tv.call('ambilight/processed'))
+                verified = bool(pixels) and all(all(pixel.get(k) == 0 for k in 'rgb') for pixel in pixels)
+            if verified:
+                return jsonify(message=tr('Ambilight-Einstellung vom TV bestätigt.', 'Ambilight setting confirmed by the TV.'), ambilight=light)
+            if attempt < 4:
+                time.sleep(.2)
+        raise TVError(tr('Der TV bestätigt die Ambilight-Einstellung noch nicht. Bitte Status aktualisieren.', 'The TV has not confirmed the Ambilight setting yet. Please refresh status.'), 502)
 
 
 @app.post('/api/key')
